@@ -327,7 +327,7 @@ Boat.resetTooCloseToOtherBoats = () => {
   Boat.tooCloseToOtherBoats = [];
   for (const boat of boats)
     if (boat.inUse)
-      for (const offset of HexPos.listAllWithMagnitude(2))
+      for (const offset of HexPos.listAllWithMagnitude(2).concat(HexPos.listAllWithMagnitude(1)).concat(new HexPos(0, 0)))
         Boat.tooCloseToOtherBoats.push(boat.center.add(offset));
   for (const boat of boats)
     if (boat.inUse)
