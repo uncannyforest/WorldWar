@@ -18,7 +18,7 @@ const NUM_PLAYERS = 16;
 const COLOR_VARIATION = .5;
 const NUM_HUMANS = 0;
 const NUM_COUNTRIES = 64;
-const COUNTRY_SIZE = 29*2;
+const COUNTRY_SIZE = 29*3;
 let players = [];
 let neutralWorld = false;
 let drawWorld = false;
@@ -159,6 +159,7 @@ HexPos.fromWorld = (pixel, pixelY) => {
 };
 HexPos.units = [[1, 0], [0, 1], [-1, 1], [-1, 0], [0, -1], [1, -1]]
   .map(([x, y]) => new HexPos(x, y));
+// list all positions with a given magnitude
 HexPos.listAllWithMagnitude = (mag) => {
   if (mag === 0) return [new HexPos(0, 0)];
   const result = [];
@@ -186,24 +187,32 @@ class Grid {
     this.grid[x][y] = value;
   }
 }
+// return Country or Boat object with given id
 Grid.fromId = (id) => id >= 0 ? countries[id] : Boat.fromId(id)
 
+// List of currently selected items
+// this.list[0] is the primary selected item
 class Selected {
   constructor() {
     this.list = [];
   }
+  // whether list is non-empty
   get any() {
     return this.list.length > 0;
   }
+  // whether primary item is a boat
   get isBoat() {
     return this.any && this.list[0] < 0;
   }
+  // primary selected item: returns Country or Boat object
   get main() {
     return this.any ? Grid.fromId(this.list[0]) : null
   }
+  // primary selected item - if it's a country
   get country() {
     return this.any && this.list[0] >= 0 ? countries[this.list[0]] : null;
   }
+  // primary selected item - if it's a boat
   get boat() {
     return this.any && this.list[0] < 0 ? Boat.fromId(this.list[0]) : null;
   }
@@ -216,23 +225,27 @@ class Country {
     this.center = center;
     this.innerPos = [];
     this.edgePos = [];
-    this.adjCountries = [];
+    this.adjCountries = []; // returns ids for countries only
     this.player = null;
     this.armies = 1;
-    this.adjSea = [];
-    this.adjEmptySea = [];
+    this.adjSea = []; // sea accessible to click, ever
+    this.adjEmptySea = []; // sea accessible to click currently (no boat present)
   }
+  // function on Countries and Boats to determine type
   get isBoat() {
     return false;
   }
+  // how many armies are available to attack - 1 stays behind
   get attArmies() {
     return this.armies - 1;
   }
+  // returns ids for all adjacent boats and countries
   get adj() {
     return boats.filter(boat => boat.inUse && boat.center.isIn(this.adjSea))
       .map(boat => boat.id)
       .concat(this.adjCountries);
   }
+  // call after victory to decrease by # of troops that have moved
   celebrate(decrease) {
     this.armies -= decrease;
   }
@@ -240,20 +253,24 @@ class Country {
 
 class Boat {
   constructor(idx, player, armies) {
-    this.id = -1 - idx;
+    this.id = -1 - idx; // all ids are negative to avoid collision with countries
     this.player = player;
     this.armies = armies;
     this.center = null;
-    this.movedYet = true;
-    this.adjSea = [];
-    this.adjEmptySea = [];
+    this.movedYet = true; // allow move once per turn
+    this.adjSea = []; // sea accessible to click, ever
+    this.adjEmptySea = [];// sea accessible to click currently (no boat present)
   }
+  // function on Countries and Boats to determine type
   get isBoat() {
     return true;
   }
+  // boats are deactivated by removing them from the board
+  // this is how to confirm they're still on the board
   get inUse() {
     return this.center != null;
   }
+  // move boat & update rendering & adjSea
   moveTo(newCenter) {
     if (this.center != null)
       for (const o of HexPos.units.concat(new HexPos(0, 0)))
@@ -274,30 +291,38 @@ class Boat {
     this.movedYet = true;
     Boat.resetTooCloseToOtherBoats();
   }
+  // for boats, all armies are available to attack
   get attArmies() {
     return this.armies;
   }
+  // call after victory to deactivate a boat & remove from board (inUse() will return false)
   celebrate() {
     this.moveTo(null);
   }
+  // returns ids for all adjacent boats and countries
   get adj() {
     return this.center ? Boat.adjArmiesToSea(this.center).map(c => c.id) : []
   }
 }
+// list of normally-valid ocean positions that a new boat may not occupy currently
 Boat.tooCloseToOtherBoats = [];
+// all Country and Boat objects adjacent to the given location
 Boat.adjArmiesToSea = (center) => {
   return countries.concat(boats)
     .filter(c => center.isIn(c.adjSea))
 }
+// return Boat object for given 0-indexed number
 Boat.fromId = (id) => {
   const idx = -1 - id;
   return boats[idx];
 }
+// set all Boats to movedYet = false
 Boat.resetMoves = () => {
   for (const boat of boats) {
     boat.movedYet = false;
   }
 }
+// update all arrays depending on current boat positions
 Boat.resetTooCloseToOtherBoats = () => {
   Boat.tooCloseToOtherBoats = [];
   for (const boat of boats)
@@ -313,12 +338,16 @@ Boat.resetTooCloseToOtherBoats = () => {
       country.adjSea.filter(p => grid.get(p) === undefined && !p.isIn(Boat.tooCloseToOtherBoats));
 }
 
+// Roll dice for this country — uses player dice
+// If country is neutral, uses attacking player's dice with flag invertLuck
+// Returns dice array in descending order of value
 Country.prototype.rollDice = Boat.prototype.rollDice = function(attackingCountry, max = 19) {
   const attacking = attackingCountry === this;
   let player = this.player ?? attackingCountry.player;
   let invertLuck = this.player === null;
   return new Array(Math.min(max, attacking ? this.attArmies : this.armies)).fill().map(() => players[player].rollDie(invertLuck)).sort().reverse();
 }
+// Returns all adjacent Countries and Boats that are enemy-controlled
 Country.prototype.adjEnemies = Boat.prototype.adjEnemies = function() {
   return this.adj.filter(c => Grid.fromId(c).player !== this.player);
 }
@@ -326,20 +355,28 @@ Country.prototype.adjEnemies = Boat.prototype.adjEnemies = function() {
 class Player {
   constructor(color) {
     this.color = color;
-    this.diceCards = [0, 1, 1, 1, 1, 1, 1];
+    this.diceCards = [0, 1, 1, 1, 1, 1, 1]; // no dice card has value 0 but we use a 0-indexed array anyway for simplicity
   }
+  // all countries controlled by player
   get countries() {
     return countries.filter(c => players[c.player] === this).map(c => c.id);
   }
+  // all boats controlled by player
   get boats() {
     return boats.filter(b => players[b.player] === this).map(c => c.id);
   }
+  // all boats and countries controlled by player
   get possToSel() {
     return boats.filter(b => players[b.player] === this).map(b => b.id).concat(this.countries);
   }
+  // number of armies accrued each turn
   get fortification() {
     return this.countries.length;
   }
+  // Returns a number between 1 and 6.
+  // If reduceLuck === 1, rather than using a traditional die model, we use a deck of cards with values 1 to 6.
+  // Every time the deck is empty, we reshuffle.  The deck model smooths out variations in luck to make things fairer.
+  // invertLuck is used when a card is drawn for an attacked neutral country.  The returned value is 7 minus the card's value.
   rollDie(invertLuck) {
     if (reduceLuck === 0) return Random.range(1, 7);
     const totalCards = this.diceCards.reduce((acc, cur) => acc + cur);
@@ -368,6 +405,7 @@ const Random = {
   inArray: (arr) => arr[Random.range(0, arr.length)]
 };
 
+// map setup: first step
 const load = async function() {
   document.querySelector('#fileInput').hidden = true;
   action = 'wait';
@@ -390,6 +428,7 @@ const load = async function() {
   }
 }
 
+// map setup: try to create a Country at given location, returns true if successful
 const tryCountryLocation = (center) => {
   let invalidLoc = false;
   if (worldBlueprint) {
@@ -431,6 +470,7 @@ const tryCountryLocation = (center) => {
   return true;
 }
 
+// map setup: having set Country locations, finalize map
 const finishLoading = async function () {
   console.log('expand countries', new Date());
   for (let i = 0; i < COUNTRY_SIZE; i++) {
@@ -496,6 +536,8 @@ const finishLoading = async function () {
   animate();
 }
 
+// Attack country: parameter defNum refers to Country/Boat id
+// Uses state property `sel.main` to determine attacking entity
 const attack = async function(defNum) {
   const att = sel.main;
   sel.list.push(defNum);
@@ -513,11 +555,13 @@ const attack = async function(defNum) {
     def.armies = Math.min(def.isBoat ? 7 : 18, att.attArmies);
     att.celebrate(def.armies);
   }
-  if (att.armies < 1) { // we're a boat
+  if (att.armies < 1) { // only possible when we were a boat
     att.moveTo(null);
   }
 }
 
+// creates new Boat at position
+// Uses state property `sel.main` to determine source of armies
 const launchBoat = function(position) {
   let armies = Math.min(7, sel.main.armies - 1);
   const boat = new Boat(boats.length, currentPlayer, armies);
@@ -526,6 +570,9 @@ const launchBoat = function(position) {
   boat.moveTo(position);
 }
 
+// End turn - fortify and allow Boats to move next turn
+// Uses state array `sel.list` to determine countryIds (unless passed as second parameter)
+// Places one army in order on each selected country, in a loop, until all are placed
 const fortify = function(player, countryIds = sel.list) {
   for (let i = 0; i < players[player].fortification; i++) {
     countryIds = countryIds.filter(id => countries[id].armies < 19);
@@ -535,10 +582,12 @@ const fortify = function(player, countryIds = sel.list) {
   Boat.resetMoves();
 }
 
+// render function
 const redrawMap = function() {
   console.log('draw background', new Date());
   draw((image) => {
     console.log('sel.list', sel.list);
+    // Render each pixel left to right, top to bottom
     for (let x = 0; x < canvas.canvas.width; x++) {
       for (let y = 0; y < canvas.canvas.height; y++) {
         const p = HexPos.fromWorld(x, y);
@@ -578,6 +627,7 @@ const redrawMap = function() {
       }
     }
   });
+  // Now add armies and boats
   console.log('draw armies', new Date());
   for (const country of countries) {
     if (country.player != null) {
@@ -597,6 +647,7 @@ const redrawMap = function() {
   }
 }
 
+// Handle canvas click by player
 canvas.canvas.addEventListener('click', async ({x, y}) => {
   const p = HexPos.fromWorld(x, y);
   const c = grid.get(p);
@@ -655,6 +706,11 @@ button.addEventListener('click', (e) => {
   }
 })
 
+// Methods used by computer player AI
+
+// used to filter which countries to consider attacking
+// armiesToCompare: attacking armies available
+// theirId: defending entity id
 const safeToAttack = (armiesToCompare) => (theirId) => {
   const theirs = Grid.fromId(theirId);
   // equal population size favors the attacker only for armies of at least 5.
@@ -678,6 +734,7 @@ const shouldAILaunchBoat = () => {
   return null;
 }
 
+// main game loop (when not waiting for player input)
 const animate = async function () {
   currentPlayer = (currentPlayer + 1) % players.length;
   while (!users.includes(currentPlayer)) {
