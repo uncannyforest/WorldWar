@@ -16,7 +16,7 @@ const boatsCreated = [];
 let RAD = 3;
 const NUM_PLAYERS = 16;
 const COLOR_VARIATION = .5;
-const NUM_HUMANS = 0;
+const NUM_HUMANS = 1;
 const NUM_COUNTRIES = 64;
 const COUNTRY_SIZE = 29*3;
 let players = [];
@@ -189,6 +189,11 @@ class Grid {
 }
 // return Country or Boat object with given id
 Grid.fromId = (id) => id >= 0 ? countries[id] : Boat.fromId(id)
+// this must be computed after every move so .adj values are ready for render function to access
+Grid.updateAdj = () => {
+  for (const boat of Boat.all()) boat.updateAdj();
+  for (const country of countries) country.updateAdj();
+}
 
 // List of currently selected items
 // this.list[0] is the primary selected item
@@ -230,6 +235,7 @@ class Country {
     this.armies = 1;
     this.adjSea = []; // sea accessible to click, ever
     this.adjEmptySea = []; // sea accessible to click currently (no boat present)
+    this.adj = []; // ids for all adjacent boats and countries
   }
   // function on Countries and Boats to determine type
   get isBoat() {
@@ -239,15 +245,16 @@ class Country {
   get attArmies() {
     return this.armies - 1;
   }
-  // returns ids for all adjacent boats and countries
-  get adj() {
-    return Boat.all().filter(boat => boat.center.isIn(this.adjSea))
+  // this must be recomputed each step, ready for the render function to access
+  updateAdj() {
+    this.adj = Boat.all().filter(boat => boat.center.isIn(this.adjSea))
       .map(boat => boat.id)
       .concat(this.adjCountries);
   }
   // call after victory to decrease by # of troops that have moved
   celebrate(decrease) {
     this.armies -= decrease;
+    Grid.updateAdj();
   }
 }
 
@@ -260,6 +267,7 @@ class Boat {
     this.movedYet = true; // allow move once per turn
     this.adjSea = []; // sea accessible to click, ever
     this.adjEmptySea = [];// sea accessible to click currently (no boat present)
+    this.adj = []; // ids for all adjacent boats and countries
   }
   // function on Countries and Boats to determine type
   get isBoat() {
@@ -289,7 +297,8 @@ class Boat {
       this.adjSea = [];
     }
     this.movedYet = true;
-    Boat.resetTooCloseToOtherBoats();
+    Boat.updateTooCloseToOtherBoats();
+    Grid.updateAdj();
   }
   // for boats, all armies are available to attack
   get attArmies() {
@@ -299,9 +308,9 @@ class Boat {
   celebrate() {
     this.moveTo(null);
   }
-  // returns ids for all adjacent boats and countries
-  get adj() {
-    return this.center ? Boat.adjArmiesToSea(this.center).map(c => c.id) : []
+  // this must be recomputed each step, ready for the render function to access
+  updateAdj() {
+    this.adj = this.center ? Boat.adjArmiesToSea(this.center).map(c => c.id) : []
   }
 }
 // list of normally-valid ocean positions that a new boat may not occupy currently
@@ -326,7 +335,7 @@ Boat.resetMoves = () => {
   }
 }
 // update all arrays depending on current boat positions
-Boat.resetTooCloseToOtherBoats = () => {
+Boat.updateTooCloseToOtherBoats = () => {
   Boat.tooCloseToOtherBoats = [];
   for (const boat of Boat.all())
     for (const offset of HexPos.listAllWithMagnitude(2).concat(HexPos.listAllWithMagnitude(1)).concat(new HexPos(0, 0)))
@@ -628,7 +637,7 @@ const redrawMap = function() {
       }
     }
   });
-  // Now add armies and boats
+  // Now add armies
   console.log('draw armies', new Date());
   for (const country of countries) {
     if (country.player != null) {
