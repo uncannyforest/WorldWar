@@ -12,7 +12,7 @@ let grid;
 let TRANSPARENT = { r: 0, g: 0, b: 0, a: 0 };
 const countries = [];
 const sea = [];
-const boats = [];
+const boatsCreated = [];
 let RAD = 3;
 const NUM_PLAYERS = 16;
 const COLOR_VARIATION = .5;
@@ -241,7 +241,7 @@ class Country {
   }
   // returns ids for all adjacent boats and countries
   get adj() {
-    return boats.filter(boat => boat.inUse && boat.center.isIn(this.adjSea))
+    return Boat.all().filter(boat => boat.center.isIn(this.adjSea))
       .map(boat => boat.id)
       .concat(this.adjCountries);
   }
@@ -306,33 +306,34 @@ class Boat {
 }
 // list of normally-valid ocean positions that a new boat may not occupy currently
 Boat.tooCloseToOtherBoats = [];
+// always use instead of boatsCreated to exclude decomissioned boats
+Boat.all = () => boatsCreated.filter(b => b.inUse)
 // all Country and Boat objects adjacent to the given location
 Boat.adjArmiesToSea = (center) => {
-  return countries.concat(boats)
+  return countries.concat(Boat.all())
     .filter(c => center.isIn(c.adjSea))
 }
 // return Boat object for given 0-indexed number
+// warning: allows returning decommissioned boats
 Boat.fromId = (id) => {
   const idx = -1 - id;
-  return boats[idx];
+  return boatsCreated[idx];
 }
 // set all Boats to movedYet = false
 Boat.resetMoves = () => {
-  for (const boat of boats) {
+  for (const boat of Boat.all()) {
     boat.movedYet = false;
   }
 }
 // update all arrays depending on current boat positions
 Boat.resetTooCloseToOtherBoats = () => {
   Boat.tooCloseToOtherBoats = [];
-  for (const boat of boats)
-    if (boat.inUse)
-      for (const offset of HexPos.listAllWithMagnitude(2).concat(HexPos.listAllWithMagnitude(1)).concat(new HexPos(0, 0)))
-        Boat.tooCloseToOtherBoats.push(boat.center.add(offset));
-  for (const boat of boats)
-    if (boat.inUse)
-      boat.adjEmptySea =
-        boat.adjSea.filter(p => grid.get(p) === undefined && !p.isIn(Boat.tooCloseToOtherBoats));
+  for (const boat of Boat.all())
+    for (const offset of HexPos.listAllWithMagnitude(2).concat(HexPos.listAllWithMagnitude(1)).concat(new HexPos(0, 0)))
+      Boat.tooCloseToOtherBoats.push(boat.center.add(offset));
+  for (const boat of Boat.all())
+    boat.adjEmptySea =
+      boat.adjSea.filter(p => grid.get(p) === undefined && !p.isIn(Boat.tooCloseToOtherBoats));
   for (const country of countries)
     country.adjEmptySea =
       country.adjSea.filter(p => grid.get(p) === undefined && !p.isIn(Boat.tooCloseToOtherBoats));
@@ -363,11 +364,11 @@ class Player {
   }
   // all boats controlled by player
   get boats() {
-    return boats.filter(b => players[b.player] === this).map(c => c.id);
+    return Boat.all().filter(b => players[b.player] === this).map(c => c.id);
   }
   // all boats and countries controlled by player
   get possToSel() {
-    return boats.filter(b => players[b.player] === this).map(b => b.id).concat(this.countries);
+    return Boat.all().filter(b => players[b.player] === this).map(b => b.id).concat(this.countries);
   }
   // number of armies accrued each turn
   get fortification() {
@@ -564,9 +565,9 @@ const attack = async function(defNum) {
 // Uses state property `sel.main` to determine source of armies
 const launchBoat = function(position) {
   let armies = Math.min(7, sel.main.armies - 1);
-  const boat = new Boat(boats.length, currentPlayer, armies);
+  const boat = new Boat(boatsCreated.length, currentPlayer, armies);
   sel.main.armies -= armies;
-  boats.push(boat)
+  boatsCreated.push(boat)
   boat.moveTo(position);
 }
 
@@ -637,12 +638,10 @@ const redrawMap = function() {
       }
     }
   }
-  for (const boat of boats) {
-    if (boat.inUse) {
-      for (let i = 0; i < boat.armies; i++) {
-        canvas.drawCircle(boat.center.armyDist[i].world, SCALE / 2 - 2, 2, new Color(255, 255, 255),
-          players[boat.player].color.blend(new Color(255, 255, 255), .5))
-      }
+  for (const boat of Boat.all()) {
+    for (let i = 0; i < boat.armies; i++) {
+      canvas.drawCircle(boat.center.armyDist[i].world, SCALE / 2 - 2, 2, new Color(255, 255, 255),
+        players[boat.player].color.blend(new Color(255, 255, 255), .5))
     }
   }
 }
